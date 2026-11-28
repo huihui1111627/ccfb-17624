@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>处理器电源状态仿真 · C-state / DVFS 离散事件推演</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="title">
+    <h1>处理器电源状态仿真</h1>
+    <p class="sub">逐核 C-state 休眠档 · DVFS 频率爬升 · 逐请求离散事件推演 · 功耗积分与自检对账</p>
+  </div>
+  <div class="legend" id="cstateLegend"></div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="t1">① 延迟随负载翘尾</button>
+  <button class="tab" data-tab="t2">② 调法对比与电费</button>
+  <button class="tab" data-tab="t3">③ 混部配法</button>
+  <button class="tab" data-tab="t4">④ 批量策略过闸</button>
+  <button class="tab" data-tab="t5">核状态时间线</button>
+  <button class="tab" data-tab="t6">全天曲线</button>
+  <button class="tab" data-tab="t7">自检与一致性</button>
+</nav>
+
+<main>
+  <!-- 任务 1 -->
+  <section id="t1" class="panel active">
+    <div class="grid-2">
+      <div class="card">
+        <h2>延迟随负载变化（撮合服务 · aurora-8）</h2>
+        <p class="hint">横轴请求到达率（对数），纵轴延迟 us（对数）。低负载段三条曲线明显上翘——核深睡唤醒主导了尾延迟。</p>
+        <canvas id="sweepLat" height="340"></canvas>
+      </div>
+      <div class="card">
+        <h2>整机平均功耗随负载</h2>
+        <p class="hint">eco 在低负载靠深睡把功耗压到最低，spin 任何负载都维持高位。延迟收益是拿电换来的。</p>
+        <canvas id="sweepPow" height="340"></canvas>
+      </div>
+    </div>
+    <div class="card">
+      <h2>仿真 vs 解析估算（M/G/c + 唤醒惩罚近似）</h2>
+      <p class="hint">解析估算只做均值数量级对照；分位数与功耗的权威值始终来自逐请求、逐核仿真。</p>
+      <div class="table-wrap"><table id="validateTable"></table></div>
+    </div>
+  </section>
+
+  <!-- 任务 2 -->
+  <section id="t2" class="panel">
+    <div class="card">
+      <h2>午休低负载下六种调法的延迟 / 功耗 / 年电费</h2>
+      <p class="hint" id="t2hint"></p>
+      <div class="table-wrap"><table id="policyTable"></table></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><h2>p99 延迟对比</h2><canvas id="polLat" height="300"></canvas></div>
+      <div class="card"><h2>年电费对比（单机 → 10 台机房增量）</h2><canvas id="polCost" height="300"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 任务 3 -->
+  <section id="t3" class="panel">
+    <div class="card">
+      <h2>撮合（延迟敏感）+ 清算（不敏感）混部方案枚举 · borealis-16</h2>
+      <p class="hint">核怎么分、各自用什么策略，全部真跑 9:00–15:00 含午休窗口。SLO：撮合 p99 ≤ 1200us。</p>
+      <div class="table-wrap"><table id="coloTable"></table></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><h2>撮合 p99 vs 年电费（越靠左上越省、越靠下越满足 SLO）</h2><canvas id="coloScatter" height="320"></canvas></div>
+      <div class="card"><h2>各方案年电费</h2><canvas id="coloCost" height="320"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 任务 4 -->
+  <section id="t4" class="panel">
+    <div class="card">
+      <h2>机房批量电源策略生成 + 下发前仿真过闸</h2>
+      <p class="hint" id="gateHint"></p>
+      <div class="table-wrap"><table id="gateTable"></table></div>
+    </div>
+  </section>
+
+  <!-- 任务 5 时间线 -->
+  <section id="t5" class="panel">
+    <div class="card">
+      <h2>逐核休眠状态与频率时间线（午休 120ms 焦点窗口）</h2>
+      <p class="hint">每核上半条是 C-state 甘特（颜色见顶部图例，暗金块为忙等保活），下半条是实时频率（蓝→青热力，灰色=睡核）。可切换 eco / spin 策略。</p>
+      <div class="toolbar">
+        <button id="tlEco" class="mini active">eco 节能</button>
+        <button id="tlSpin" class="mini">spin 忙等</button>
+        <span class="hint" id="tlStat"></span>
+      </div>
+      <canvas id="timeline" height="480"></canvas>
+    </div>
+    <div class="card">
+      <h2>请求落点与等待（逐请求）</h2>
+      <p class="hint">每个点是一个请求：横轴到达时刻，纵轴落在哪个核，颜色表示等待时长（唤醒+排队）。</p>
+      <canvas id="reqScatter" height="300"></canvas>
+    </div>
+  </section>
+
+  <!-- 任务 6 全天曲线 -->
+  <section id="t6" class="panel">
+    <div class="card">
+      <h2>一天交易节奏下的延迟与功耗（9:00–15:00，含 11:30–13:00 午休）</h2>
+      <div class="toolbar">
+        <button id="dcEco" class="mini active">eco</button>
+        <button id="dcSpin" class="mini">spin</button>
+      </div>
+      <canvas id="dailyPower" height="260"></canvas>
+      <canvas id="dailyLat" height="260" style="margin-top:12px"></canvas>
+    </div>
+  </section>
+
+  <!-- 自检 -->
+  <section id="t7" class="panel">
+    <div class="card">
+      <h2>仿真自检与逐请求一致性对账</h2>
+      <p class="hint">每次仿真都跑这些检查：C-state 时间是否完整覆盖仿真时长、能耗积分逐核与分桶是否对账、分位数是否来自逐请求排序、时间线分段是否连续无缺口。</p>
+      <div class="table-wrap"><table id="checkTable"></table></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><h2>延迟直方图（逐请求，对数横轴）</h2><canvas id="latHist" height="280"></canvas></div>
+      <div class="card"><h2>逐核唤醒次数与忙等占比</h2><canvas id="coreWake" height="280"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>离散事件仿真 · 同种子可复现 · 所有分位与功耗均由逐请求逐核统计得出</span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
